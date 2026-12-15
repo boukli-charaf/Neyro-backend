@@ -2,3 +2,8 @@
 /*.js
 /*.sql
 /dist/
+
+# Environment files
+.env
+.env.*
+!.env.example
