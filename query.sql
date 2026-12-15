@@ -1,0 +1,1 @@
+SELECT id, "websiteId", metadata, status, "createdAt" FROM "Scan";

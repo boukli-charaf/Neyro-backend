@@ -1,0 +1,1053 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id               String            @id @default(uuid())
+  email            String            @unique
+  name             String
+  passwordHash     String
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  notifications    Notification[]
+  subscriptionPlan SubscriptionPlan? @relation("UserSubscription")
+  websites         Website[]
+}
+
+model Website {
+  id                       String                    @id @default(uuid())
+  domain                   String                    @unique
+  normalizedUrl            String                    @unique
+  created_at               DateTime                  @default(now())
+  updated_at               DateTime                  @updatedAt
+  ownerId                  String?
+  scanFrequency            String                    @default("OFF")
+  businessType             BusinessType              @default(UNKNOWN)
+  markets                  String[]                  @default([])
+  primaryProfile           String                    @default("ALGERIA")
+  backlinks                Backlink[]
+  businessSignals          BusinessSignal[]
+  complianceDocuments      ComplianceDocument[]
+  digitalPrMentions        DigitalPrMention[]
+  findingStates            FindingState[]
+  jurisdictionProfiles     JurisdictionProfile[]
+  keywordIdeas             KeywordIdea[]
+  notifications            Notification[]
+  referringDomains         ReferringDomain[]
+  scans                    Scan[]
+  scanSnapshots            ScanSnapshot[]
+  searchConsoleConnections SearchConsoleConnection[]
+  searchConsoleMetrics     SearchConsoleMetric[]
+  searchQuestions          SearchQuestion[]
+  seoContentOpportunities  SeoContentOpportunity[]
+  seoExternalDataRecords   SeoExternalData[]
+  seoHistorySnapshots      SeoHistorySnapshot[]
+  seoPages                 SeoPage[]
+  serpSnapshots            SerpSnapshot[]
+  trackedKeywords          TrackedKeyword[]
+  owner                    User?                     @relation(fields: [ownerId], references: [id])
+}
+
+model Scan {
+  id                         String                      @id @default(uuid())
+  websiteId                  String
+  status                     String
+  startedAt                  DateTime?
+  completedAt                DateTime?
+  createdAt                  DateTime                    @default(now())
+  updatedAt                  DateTime                    @updatedAt
+  scannerVersion             String?
+  ruleVersion                String?
+  metadata                   Json?
+  progress                   Json?
+  businessSignals            BusinessSignal[]
+  consentEvents              ConsentEvent[]
+  evaluation                 EvaluationResult?
+  findings                   Finding[]
+  formObservations           FormObservation[]
+  legalPages                 LegalPage[]
+  privacyClaims              PrivacyClaim[]
+  privacyConsistencyFindings PrivacyConsistencyFinding[]
+  website                    Website                     @relation(fields: [websiteId], references: [id])
+  cookies                    ScanCookie[]
+  events                     ScanEvent[]
+  evidence                   ScanEvidence?
+  snapshot                   ScanSnapshot?
+  summary                    ScanSummary?
+  trackers                   ScanTracker[]
+  seoHistorySnapshots        SeoHistorySnapshot[]
+  seoRedirectRecords         SeoRedirectRecord[]
+  thirdPartyObservations     ThirdPartyObservation[]
+
+  @@index([websiteId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model ScanEvent {
+  id             String   @id @default(uuid())
+  scanId         String
+  clientEventId  String
+  type           String
+  occurredAt     DateTime
+  relativeTimeMs Int
+  source         String?
+  target         String?
+  consentState   String?
+  metadata       Json?
+  createdAt      DateTime @default(now())
+  scan           Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@unique([scanId, clientEventId])
+  @@index([scanId, occurredAt])
+}
+
+model Tracker {
+  id           String        @id @default(uuid())
+  provider     String
+  product      String
+  category     String?
+  purpose      String?
+  confidence   Float?        @default(1.0)
+  metadata     Json?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  scanTrackers ScanTracker[]
+}
+
+model ScanTracker {
+  id              String    @id @default(uuid())
+  scanId          String
+  trackerId       String
+  firstSeenAt     DateTime?
+  triggeredAt     DateTime?
+  requestCount    Int       @default(0)
+  consentRelation String?
+  metadata        Json?
+  scan            Scan      @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  tracker         Tracker   @relation(fields: [trackerId], references: [id])
+
+  @@unique([scanId, trackerId])
+  @@index([scanId])
+}
+
+model Cookie {
+  id             String       @id @default(uuid())
+  name           String
+  domain         String
+  path           String?
+  secure         Boolean      @default(false)
+  httpOnly       Boolean      @default(false)
+  sameSite       String?
+  expiration     DateTime?
+  firstParty     Boolean      @default(true)
+  classification String?
+  provider       String?
+  metadata       Json?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  scanCookies    ScanCookie[]
+
+  @@unique([name, domain, path])
+}
+
+model ScanCookie {
+  id              String    @id @default(uuid())
+  scanId          String
+  cookieId        String
+  detectedAt      DateTime
+  firstParty      Boolean   @default(true)
+  secure          Boolean   @default(false)
+  httpOnly        Boolean   @default(false)
+  sameSite        String?
+  expiration      DateTime?
+  consentRelation String?
+  metadata        Json?
+  cookie          Cookie    @relation(fields: [cookieId], references: [id])
+  scan            Scan      @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@unique([scanId, cookieId])
+  @@index([scanId])
+}
+
+model ConsentEvent {
+  id         String   @id @default(uuid())
+  scanId     String
+  eventType  String
+  occurredAt DateTime
+  state      String
+  provider   String?
+  source     String?
+  metadata   Json?
+  scan       Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId, occurredAt])
+}
+
+model Finding {
+  id                       String   @id @default(uuid())
+  scanId                   String
+  type                     String
+  severity                 String
+  title                    String
+  description              String
+  detectedAt               DateTime
+  relatedEventId           String?
+  relatedTrackerId         String?
+  relatedCookieId          String?
+  metadata                 Json?
+  classificationConfidence String?
+  criterionId              String?
+  evidenceRef              Json?
+  needsLegalValidation     Boolean  @default(false)
+  profile                  String?
+  status                   String?
+  scan                     Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId, severity])
+  @@index([scanId, profile])
+}
+
+model ScanSummary {
+  scanId             String   @id
+  privacyScore       Int
+  grade              String
+  trackerCount       Int      @default(0)
+  cookieCount        Int      @default(0)
+  findingCount       Int      @default(0)
+  criticalCount      Int      @default(0)
+  highCount          Int      @default(0)
+  mediumCount        Int      @default(0)
+  lowCount           Int      @default(0)
+  consentState       String?
+  summary            String?
+  scoreVersion       String?
+  createdAt          DateTime @default(now())
+  compositeBreakdown Json?
+  compositeGrade     String?
+  compositeScore     Int?
+  scan               Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+}
+
+model SubscriptionPlan {
+  id        String   @id @default(uuid())
+  name      String
+  price     String
+  sites     Int
+  features  String[]
+  isActive  Boolean  @default(false)
+  userId    String?  @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User?    @relation("UserSubscription", fields: [userId], references: [id])
+}
+
+model ComplianceDocument {
+  id             String                   @id @default(uuid())
+  websiteId      String
+  type           ComplianceDocumentType
+  status         ComplianceDocumentStatus
+  isRecommended  Boolean                  @default(false)
+  sourceUrl      String?
+  notes          String?
+  lastReviewedAt DateTime?
+  metadata       Json?
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  website        Website                  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId])
+  @@index([type])
+}
+
+model JurisdictionProfile {
+  id                String   @id @default(uuid())
+  websiteId         String
+  name              String
+  regions           String[]
+  regulatoryRegimes String[]
+  ruleVersion       String?
+  metadata          Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  website           Website  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId])
+}
+
+model ComplianceRule {
+  id           String   @id @default(uuid())
+  ruleId       String   @unique
+  jurisdiction String
+  version      String?
+  description  String
+  trigger      String
+  severity     String
+  category     String
+  sourceRef    String?
+  metadata     Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([jurisdiction])
+  @@index([category])
+}
+
+model LegalPage {
+  id              String        @id @default(uuid())
+  scanId          String
+  pageType        LegalPageType
+  discoveredUrl   String
+  discoverySource String
+  confidence      Float         @default(0)
+  pageTitle       String?
+  httpStatus      Int?
+  finalUrl        String?
+  discoveredAt    DateTime      @default(now())
+  metadata        Json?
+  scan            Scan          @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId])
+  @@index([pageType])
+}
+
+model FormObservation {
+  id                      String   @id @default(uuid())
+  scanId                  String
+  formUrl                 String
+  formSelector            String?
+  fieldName               String
+  fieldType               String
+  required                Boolean  @default(false)
+  label                   String?
+  placeholder             String?
+  hasConsentMechanism     Boolean  @default(false)
+  consentSelector         String?
+  consentLabel            String?
+  consentCheckedByDefault Boolean  @default(false)
+  consentRequired         Boolean  @default(false)
+  policyLinked            Boolean  @default(false)
+  discoveredAt            DateTime @default(now())
+  metadata                Json?
+  scan                    Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId])
+  @@index([formUrl])
+}
+
+model ThirdPartyObservation {
+  id                    String   @id @default(uuid())
+  scanId                String
+  provider              String
+  category              String
+  sourceUrl             String
+  pageUrl               String
+  requestDomain         String?
+  embedType             String?
+  observedBeforeConsent Boolean  @default(false)
+  observedAfterConsent  Boolean  @default(false)
+  consentRelation       String?
+  discoveredAt          DateTime @default(now())
+  metadata              Json?
+  scan                  Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId])
+  @@index([category])
+}
+
+model ScanEvidence {
+  id             String   @id @default(uuid())
+  scanId         String   @unique
+  websiteId      String
+  observedAt     DateTime
+  phasesRun      String[]
+  scannerVersion String
+  resources      Json
+  cookies        Json
+  technologies   Json
+  banner         Json
+  forms          Json
+  piiIndicators  Json
+  policyContact  Json
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  scan           Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId])
+}
+
+model EvaluationResult {
+  id          String   @id @default(uuid())
+  scanId      String   @unique
+  websiteId   String
+  profile     String
+  findings    Json
+  evaluatedAt DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  scan        Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId])
+  @@index([profile])
+}
+
+model PrivacyClaim {
+  id               String   @id @default(uuid())
+  scanId           String
+  sourceUrl        String
+  textExcerpt      String
+  topic            String
+  confidence       Float    @default(0)
+  extractionMethod String
+  discoveredAt     DateTime @default(now())
+  metadata         Json?
+  scan             Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId])
+  @@index([topic])
+}
+
+model PrivacyConsistencyFinding {
+  id               String   @id @default(uuid())
+  scanId           String
+  claimTopic       String
+  runtimeProviders String[]
+  status           String
+  severity         String
+  title            String
+  description      String
+  recommendation   String?
+  evidence         Json?
+  discoveredAt     DateTime @default(now())
+  metadata         Json?
+  scan             Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId])
+  @@index([status])
+}
+
+model SeoHistorySnapshot {
+  id         String   @id @default(uuid())
+  websiteId  String
+  scanId     String
+  pageCount  Int
+  score      Int
+  grade      String
+  checks     Json?
+  issues     Json?
+  pages      Json?
+  capturedAt DateTime @default(now())
+  scan       Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  website    Website  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId])
+  @@index([scanId])
+}
+
+model SeoRedirectRecord {
+  id            String   @id @default(uuid())
+  scanId        String
+  sourceUrl     String
+  finalUrl      String?
+  status        Int
+  redirectChain String[]
+  isInternal    Boolean
+  isBroken      Boolean  @default(false)
+  discoveredAt  DateTime @default(now())
+  metadata      Json?
+  scan          Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId])
+  @@index([isBroken])
+}
+
+model TrackedKeyword {
+  id               String                   @id @default(uuid())
+  websiteId        String
+  keyword          String
+  searchEngine     SearchEngineType         @default(GOOGLE)
+  location         String?
+  language         String?
+  device           DeviceType               @default(DESKTOP)
+  targetUrl        String?
+  status           TrackingStatus           @default(ACTIVE)
+  checkFrequency   CheckFrequency           @default(WEEKLY)
+  lastCheckedAt    DateTime?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+  rankingSnapshots KeywordRankingSnapshot[]
+  website          Website                  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId, keyword])
+  @@index([websiteId, status])
+  @@index([websiteId, createdAt])
+}
+
+model KeywordRankingSnapshot {
+  id                String         @id @default(uuid())
+  trackedKeywordId  String
+  checkedAt         DateTime       @default(now())
+  position          Int?
+  rankingUrl        String?
+  domain            String
+  found             Boolean        @default(false)
+  serpResultCount   Int?
+  provider          String?
+  providerRequestId String?
+  metadata          Json?
+  trackedKeyword    TrackedKeyword @relation(fields: [trackedKeywordId], references: [id], onDelete: Cascade)
+
+  @@index([trackedKeywordId, checkedAt])
+  @@index([trackedKeywordId, position])
+}
+
+model SerpSnapshot {
+  id                String              @id @default(uuid())
+  websiteId         String
+  keyword           String
+  searchEngine      SearchEngineType    @default(GOOGLE)
+  location          String?
+  language          String?
+  device            DeviceType          @default(DESKTOP)
+  searchedAt        DateTime            @default(now())
+  provider          String
+  providerRequestId String?
+  resultCount       Int?
+  status            ProviderStatus      @default(SUCCESS)
+  errorMessage      String?
+  metadata          Json?
+  features          SerpFeature[]
+  organicResults    SerpOrganicResult[]
+  website           Website             @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId, keyword, searchedAt])
+  @@index([websiteId, searchedAt])
+}
+
+model SerpOrganicResult {
+  id             String       @id @default(uuid())
+  serpSnapshotId String
+  position       Int
+  rankGroup      Int?
+  rankAbsolute   Int?
+  title          String?
+  url            String
+  domain         String
+  snippet        String?
+  resultType     String?
+  isTargetDomain Boolean      @default(false)
+  metadata       Json?
+  serpSnapshot   SerpSnapshot @relation(fields: [serpSnapshotId], references: [id], onDelete: Cascade)
+
+  @@index([serpSnapshotId, position])
+  @@index([serpSnapshotId, domain])
+}
+
+model SerpFeature {
+  id             String          @id @default(uuid())
+  serpSnapshotId String
+  featureType    SerpFeatureType
+  position       Int?
+  title          String?
+  url            String?
+  domain         String?
+  detectedAt     DateTime        @default(now())
+  metadata       Json?
+  serpSnapshot   SerpSnapshot    @relation(fields: [serpSnapshotId], references: [id], onDelete: Cascade)
+
+  @@index([serpSnapshotId, featureType])
+}
+
+model KeywordIdea {
+  id                 String   @id @default(uuid())
+  websiteId          String
+  keyword            String
+  avgMonthlySearches Int?
+  competition        String?
+  competitionIndex   Int?
+  location           String?
+  language           String?
+  provider           String
+  retrievedAt        DateTime @default(now())
+  metadata           Json?
+  specificityScore   Int?     @default(0)
+  specificityLevel   String?  @default("TOO_GENERAL")
+  website            Website  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId, keyword])
+  @@index([websiteId, provider, retrievedAt])
+  @@index([websiteId, specificityLevel])
+}
+
+model SearchQuestion {
+  id             String                @id @default(uuid())
+  websiteId      String
+  question       String
+  topic          String?
+  source         String
+  sourceType     String
+  location       String?
+  language       String?
+  frequency      Int?
+  searchVolume   Int?
+  confidence     Float?
+  coverageStatus ContentCoverageStatus @default(NOT_DETECTED)
+  retrievedAt    DateTime              @default(now())
+  metadata       Json?
+  website        Website               @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId, question])
+  @@index([websiteId, coverageStatus])
+}
+
+model Backlink {
+  id               String         @id @default(uuid())
+  websiteId        String
+  sourceUrl        String
+  sourceDomain     String
+  targetUrl        String
+  targetDomain     String
+  anchorText       String?
+  followStatus     String?
+  firstSeenAt      DateTime?
+  lastSeenAt       DateTime?
+  status           BacklinkStatus @default(AVAILABLE)
+  domainType       DomainType     @default(UNKNOWN)
+  provider         String
+  providerRecordId String?
+  retrievedAt      DateTime       @default(now())
+  metadata         Json?
+  website          Website        @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId, sourceDomain])
+  @@index([websiteId, retrievedAt])
+}
+
+model ReferringDomain {
+  id              String     @id @default(uuid())
+  websiteId       String
+  domain          String
+  domainType      DomainType @default(UNKNOWN)
+  authorityMetric Float?
+  backlinkCount   Int        @default(0)
+  firstSeenAt     DateTime?
+  lastSeenAt      DateTime?
+  provider        String
+  retrievedAt     DateTime   @default(now())
+  metadata        Json?
+  website         Website    @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId, domain])
+  @@index([websiteId, retrievedAt])
+}
+
+model DigitalPrMention {
+  id               String              @id @default(uuid())
+  websiteId        String
+  sourceUrl        String
+  sourceDomain     String
+  sourceType       DigitalPrSourceType
+  signalType       DigitalPrSignalType
+  targetUrl        String?
+  targetDomain     String?
+  anchorText       String?
+  title            String?
+  author           String?
+  publishedAt      DateTime?
+  discoveredAt     DateTime            @default(now())
+  lastConfirmedAt  DateTime?
+  brandMentioned   Boolean             @default(false)
+  backlinkDetected Boolean             @default(false)
+  confidence       DigitalPrConfidence @default(MEDIUM)
+  provider         String
+  providerRecordId String?
+  evidence         Json?
+  metadata         Json?
+  website          Website             @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId, sourceType])
+  @@index([websiteId, signalType])
+  @@index([websiteId, discoveredAt])
+  @@index([websiteId, sourceDomain])
+}
+
+model SearchConsoleConnection {
+  id                      String                @id @default(uuid())
+  websiteId               String
+  googleAccountIdentifier String
+  property                String
+  propertyType            GscPropertyType
+  scope                   String                @default("https://www.googleapis.com/auth/webmasters.readonly")
+  status                  GscConnectionStatus   @default(NOT_CONNECTED)
+  connectedAt             DateTime?
+  lastSyncAt              DateTime?
+  lastSyncStatus          String?
+  encryptedAccessToken    String?
+  encryptedRefreshToken   String?
+  tokenExpiresAt          DateTime?
+  errorMessage            String?
+  metadata                Json?
+  createdAt               DateTime              @default(now())
+  updatedAt               DateTime              @updatedAt
+  website                 Website               @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+  metrics                 SearchConsoleMetric[]
+
+  @@unique([websiteId, property])
+  @@index([websiteId, status])
+}
+
+model SearchConsoleMetric {
+  id               String                  @id @default(uuid())
+  websiteId        String
+  connectionId     String
+  property         String
+  date             DateTime
+  query            String?
+  page             String?
+  country          String?
+  device           String?
+  searchAppearance SearchAppearance?
+  clicks           Int                     @default(0)
+  impressions      Int                     @default(0)
+  ctr              Float                   @default(0)
+  position         Float                   @default(0)
+  retrievedAt      DateTime                @default(now())
+  metadata         Json?
+  connection       SearchConsoleConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  website          Website                 @relation(fields: [websiteId], references: [id])
+
+  @@unique([connectionId, date, query, page, country, device, searchAppearance])
+  @@index([websiteId, date])
+  @@index([websiteId, query])
+  @@index([websiteId, page])
+  @@index([connectionId, date])
+}
+
+model SeoExternalData {
+  id             String   @id @default(uuid())
+  websiteId      String
+  sourceType     String
+  source         String?
+  provider       String?
+  query          String?
+  pageUrl        String?
+  location       String?
+  language       String?
+  device         String?
+  rawReference   String?
+  normalizedData Json?
+  retrievedAt    DateTime @default(now())
+  metadata       Json?
+  website        Website  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId, sourceType, retrievedAt])
+  @@index([websiteId, query])
+}
+
+model SeoContentOpportunity {
+  id              String   @id @default(uuid())
+  websiteId       String
+  opportunityType String
+  topic           String?
+  question        String?
+  keyword         String?
+  source          String
+  evidence        Json?
+  affectedUrl     String?
+  confidence      Float?
+  recommendation  String?
+  discoveredAt    DateTime @default(now())
+  metadata        Json?
+  website         Website  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId, opportunityType])
+  @@index([websiteId, discoveredAt])
+}
+
+model BusinessSignal {
+  id         String   @id @default(uuid())
+  websiteId  String
+  scanId     String?
+  type       String
+  status     String
+  evidence   Json?
+  url        String?
+  detectedAt DateTime @default(now())
+  metadata   Json?
+  scan       Scan?    @relation(fields: [scanId], references: [id])
+  website    Website  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId])
+  @@index([websiteId, type])
+  @@index([scanId])
+}
+
+model FindingState {
+  id          String    @id @default(uuid())
+  websiteId   String
+  fingerprint String
+  type        String
+  status      String
+  firstSeenAt DateTime
+  lastSeenAt  DateTime
+  resolvedAt  DateTime?
+  metadata    Json?
+  website     Website   @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@unique([websiteId, fingerprint])
+  @@index([websiteId, status])
+}
+
+model ScanSnapshot {
+  id        String   @id @default(uuid())
+  websiteId String
+  scanId    String   @unique
+  data      Json
+  createdAt DateTime @default(now())
+  scan      Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  website   Website  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId, createdAt])
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  websiteId String?
+  scanId    String?
+  type      String
+  severity  String
+  title     String
+  message   String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  website   Website? @relation(fields: [websiteId], references: [id])
+
+  @@index([userId, read])
+  @@index([userId, createdAt])
+}
+
+model SeoPage {
+  id                String   @id @default(uuid())
+  websiteId         String
+  url               String
+  path              String
+  title             String
+  titleLength       Int
+  description       String
+  descriptionLength Int
+  descriptionMatch  Boolean
+  h1                String
+  h1Count           Int
+  status            Int
+  wordCount         Int
+  score             Int
+  issues            Json
+  source            String
+  lastmod           String?
+  analyzedAt        DateTime @default(now())
+  website           Website  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@unique([websiteId, url])
+  @@index([websiteId])
+}
+
+enum BusinessType {
+  PHYSICAL
+  DIGITAL
+  UNKNOWN
+}
+
+enum SearchEngineType {
+  GOOGLE
+  BING
+  BAIDU
+  YANDEX
+  DUCKDUCKGO
+}
+
+enum DeviceType {
+  DESKTOP
+  MOBILE
+  TABLET
+}
+
+enum TrackingStatus {
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum CheckFrequency {
+  DAILY
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+}
+
+enum ProviderStatus {
+  SUCCESS
+  RATE_LIMITED
+  AUTH_ERROR
+  INVALID_REQUEST
+  QUOTA_EXCEEDED
+  TIMEOUT
+  TEMPORARY_ERROR
+  PROVIDER_UNAVAILABLE
+  NOT_CONFIGURED
+  PARTIAL_SUCCESS
+}
+
+enum SerpFeatureType {
+  FEATURED_SNIPPET
+  PEOPLE_ALSO_ASK
+  LOCAL_PACK
+  KNOWLEDGE_PANEL
+  IMAGE_PACK
+  VIDEO_PACK
+  NEWS_PACK
+  SHOPPING_PACK
+  TOP_STORIES
+  RECIPE_PACK
+  SITELINKS
+  TWITTER
+  FAQ
+  RELATED_SEARCHES
+  ANSWER_BOX
+}
+
+enum ContentCoverageStatus {
+  COVERED
+  PARTIALLY_COVERED
+  NOT_DETECTED
+  UNCERTAIN
+}
+
+enum SearchIntent {
+  INFORMATIONAL
+  COMMERCIAL
+  TRANSACTIONAL
+  NAVIGATIONAL
+  LOCAL
+  UNKNOWN
+}
+
+enum GscConnectionStatus {
+  NOT_CONNECTED
+  CONNECTED
+  ERROR
+  EXPIRED
+}
+
+enum GscPropertyType {
+  URL_PREFIX
+  DOMAIN
+}
+
+enum SearchAppearance {
+  WEB
+  IMAGE
+  VIDEO
+  NEWS
+  SHOPPING
+  MAP
+  OTHER
+}
+
+enum BacklinkStatus {
+  AVAILABLE
+  UNAVAILABLE
+  PROVIDER_NOT_CONFIGURED
+  PROVIDER_ERROR
+  NO_BACKLINKS_RETURNED
+}
+
+enum DigitalPrSourceType {
+  NEWS
+  EDITORIAL
+  BLOG
+  INDUSTRY_PUBLICATION
+  LOCAL_PUBLICATION
+  SOCIAL
+  CREATOR
+  VIDEO
+  PODCAST
+  FORUM
+  PARTNER
+  DIRECTORY
+  OTHER
+}
+
+enum DigitalPrSignalType {
+  BACKLINK
+  LINKED_MENTION
+  UNLINKED_MENTION
+  SOCIAL_MENTION
+  COLLABORATION
+  PARTNERSHIP
+  SPONSORSHIP
+  REVIEW
+  INTERVIEW
+  NEWS_COVERAGE
+  CREATOR_COVERAGE
+  EVENT_MENTION
+}
+
+enum DigitalPrConfidence {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum DomainType {
+  NEWS
+  INDUSTRY_PUBLICATION
+  BLOG
+  DIRECTORY
+  GOVERNMENT
+  EDUCATIONAL
+  FORUM
+  SOCIAL
+  BUSINESS_LISTING
+  UNKNOWN
+}
+
+enum ComplianceDocumentType {
+  TERMS_OF_SERVICE
+  PRIVACY_POLICY
+  COOKIE_POLICY
+  REFUND_POLICY
+  DPA
+  MSA
+  CYBER_INSURANCE
+  OTHER
+}
+
+enum ComplianceDocumentStatus {
+  MISSING
+  DRAFTED
+  REVIEWED
+  ACTIVE
+  IGNORED
+}
+
+enum LegalPageType {
+  PRIVACY_POLICY
+  TERMS_CONDITIONS
+  COOKIE_POLICY
+  REFUND_POLICY
+  OTHER
+}
+
+enum ComplianceSeverity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+  INFO
+}

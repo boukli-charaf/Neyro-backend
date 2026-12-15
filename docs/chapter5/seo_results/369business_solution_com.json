@@ -1,0 +1,45 @@
+{
+  "hostname": "369business-solution.com",
+  "url": "https://369business-solution.com",
+  "analyzedAt": "2026-12-11T14:13:53.090Z",
+  "pageCount": 1,
+  "pages": [
+    {
+      "url": "https://369business-solution.com/",
+      "slug": "/",
+      "status": 200,
+      "checkStatus": "ok",
+      "title": "Parked Domain name on Hostinger DNS system",
+      "titleLength": 42,
+      "titleMatch": false,
+      "description": "",
+      "descriptionLength": 0,
+      "descriptionMatch": false,
+      "h1": "369business-solution.com",
+      "canonical": null,
+      "canonicalMatch": false,
+      "metaRobots": "noindex, nofollow, noarchive, nosnippet",
+      "hasNoindex": true,
+      "ogTags": {},
+      "hasOpenGraph": false,
+      "hasSchema": false,
+      "wordCount": 140,
+      "h2Count": 1,
+      "faqQuestions": [],
+      "internalLinks": [],
+      "internalLinkCount": 0,
+      "score": 59
+    }
+  ],
+  "sitemapUrl": null,
+  "faq": {
+    "detected": false,
+    "questionCount": 0,
+    "questions": [],
+    "source": "Not detected"
+  },
+  "checks": [],
+  "issues": [],
+  "score": 59,
+  "grade": "E"
+}

@@ -1,0 +1,690 @@
+import { SeoService } from './seo.service';
+import type { BrowserContext } from 'playwright';
+
+jest.mock(
+  'src/modules/browser-scanner/infrastructure/playwright/services/browser-manager.service',
+  () => ({
+    BrowserManagerService: jest.fn().mockImplementation(() => ({
+      createIsolatedContext: jest.fn(),
+      closeContext: jest.fn().mockResolvedValue(undefined),
+    })),
+  }),
+);
+
+import { BrowserManagerService } from 'src/modules/browser-scanner/infrastructure/playwright/services/browser-manager.service';
+
+type ManagerMock = {
+  createIsolatedContext: jest.Mock;
+  closeContext: jest.Mock;
+};
+
+const HOME_HTML = `<!doctype html><html><head>
+  <title>Buyini - Buy and sell collectibles</title>
+  <meta name="description" content="Buyini is the marketplace to buy and sell collectibles with confidence. Join now.">
+  <link rel="canonical" href="https://buyini.com/">
+  <meta property="og:title" content="Buyini">
+  <meta property="og:description" content="Buy and sell collectibles">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Buyini"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is Buyini?"}]}</script>
+  </head><body><h1>Welcome to Buyini</h1><h2>FAQ</h2><p>${'lorem '.repeat(120)}</p></body></html>`;
+
+const PRICING_HTML = `<!doctype html><html><head>
+  <title>Pricing - Buyini Collectibles</title>
+  <meta name="description" content="See Buyini pricing plans for sellers and buyers.">
+  <meta property="og:title" content="Pricing">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How much does it cost?"}]}</script>
+  </head><body><h1>Pricing</h1><p>${'hello '.repeat(100)}</p></body></html>`;
+
+const BLOG_HTML = `<!doctype html><html><head>
+  <title>Blog - Buyini</title>
+  <meta name="description" content="Buyini blog posts about collectibles.">
+  </head><body><h1>Blog</h1><p>${'text '.repeat(50)}</p></body></html>`;
+
+const LINKS_HTML = `<!doctype html><html><head>
+  <title>Buyini - Buy and sell collectibles</title>
+  <meta name="description" content="Buyini is the marketplace to buy and sell collectibles. Join now.">
+  <meta property="og:title" content="Buyini">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is Buyini?"}]}</script>
+  </head><body><h1>Welcome to Buyini</h1>
+  <a href="https://buyini.com/pricing">Pricing</a>
+  <a href="https://buyini.com/blog">Blog</a>
+  <a href="https://external.com">External</a>
+  </body></html>`;
+
+const SITEMAP = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://buyini.com/</loc></url>
+  <url><loc>https://buyini.com/pricing</loc></url>
+  <url><loc>https://buyini.com/blog</loc></url>
+</urlset>`;
+
+class FakeElement {
+  constructor(private attrs: Record<string, string>) {}
+  getAttribute(name: string): string | null {
+    return this.attrs[name.toLowerCase()] ?? null;
+  }
+  textContent: string | null = null;
+}
+
+type ElementFn = (el: Record<string, unknown>) => unknown;
+type ElementsFn = (els: Record<string, unknown>[]) => unknown;
+
+/**
+ * Regex-backed fake Playwright Page. The HTML is selected at `goto` time from a
+ * URL -> HTML map so the same fake can serve the link-discovery pass and the
+ * per-page analysis pass without consuming shared state.
+ */
+class FakePage {
+  close = jest.fn().mockResolvedValue(undefined);
+  waitForTimeout = jest.fn().mockResolvedValue(undefined);
+  private statusValue = 200;
+  private contentTypeValue = 'text/html; charset=utf-8';
+  private htmlValue = '';
+
+  constructor(
+    private urlMap: Record<string, string>,
+    private sitemapXml = '',
+  ) {}
+
+  setContentType(type: string) {
+    this.contentTypeValue = type;
+  }
+
+  goto = (
+    url: string,
+  ): Promise<{
+    status: () => number;
+    headers: () => Record<string, string>;
+  }> => {
+    this.htmlValue =
+      this.urlMap[url] ?? this.urlMap[url.replace(/\/+$/, '') + '/'] ?? '';
+    return Promise.resolve({
+      status: () => this.statusValue,
+      headers: () => ({ 'content-type': this.contentTypeValue }),
+    });
+  };
+
+  content = () => Promise.resolve(this.htmlValue);
+
+  title = () => {
+    const m = this.htmlValue.match(/<title[^>]*>([^<]*)<\/title>/i);
+    return Promise.resolve(m ? m[1] : '');
+  };
+
+  $ = jest.fn((selector: string): FakeElement | null => {
+    const metaMatch = selector.match(/meta\[name="([^"]+)"\]/);
+    if (metaMatch) {
+      const name = metaMatch[1].toLowerCase();
+      const m = this.htmlValue.match(
+        new RegExp(
+          `<meta[^>]+name=["']${name}["'][^>]*content=["']([^'"]*)["']`,
+          'i',
+        ),
+      );
+      if (m) return new FakeElement({ content: m[1] });
+      return null;
+    }
+    return null;
+  });
+
+  $$ = jest.fn((selector: string) => {
+    if (selector.includes('og:')) {
+      const out: FakeElement[] = [];
+      const re =
+        /<meta[^>]+property=["'](og:[^"']*)["'][^>]*content=["']([^'"]*)["']/gi;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(this.htmlValue)) !== null) {
+        out.push(new FakeElement({ property: m[1], content: m[2] }));
+      }
+      return Promise.resolve(out);
+    }
+    return Promise.resolve([] as FakeElement[]);
+  });
+
+  $eval = jest.fn((selector: string, fn: ElementFn) => {
+    if (selector === '#result-stats') {
+      return Promise.resolve(fn({ textContent: 'About 1,234 results' }));
+    }
+    if (selector === 'h1') {
+      const m = this.htmlValue.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+      if (!m) return Promise.reject(new Error('no h1'));
+      const text = m[1].replace(/<[^>]+>/g, '').trim();
+      return Promise.resolve(fn({ textContent: text }));
+    }
+    if (selector === 'link[rel="canonical"]') {
+      const m = this.htmlValue.match(
+        /<link[^>]+rel=["']canonical["'][^>]*href=["']([^'"]*)["']/i,
+      );
+      if (!m) return Promise.reject(new Error('no canonical'));
+      return Promise.resolve(fn({ href: m[1] }));
+    }
+    return Promise.reject(new Error('not found'));
+  });
+
+  $$eval = jest.fn((selector: string, fn: ElementsFn) => {
+    if (selector === 'a[href]') {
+      const hrefs = [
+        ...this.htmlValue.matchAll(/<a[^>]+href=["']([^'"]*)["']/gi),
+      ].map((m) => m[1]);
+      return Promise.resolve(fn(hrefs.map((href) => ({ href }))));
+    }
+    if (selector === 'h2') {
+      const count = (this.htmlValue.match(/<h2/gi) || []).length;
+      const elements: Record<string, unknown>[] = Array.from({
+        length: count,
+      }).map(() => ({}));
+      return Promise.resolve(fn(elements));
+    }
+    return Promise.resolve(fn([]));
+  });
+
+  evaluate = jest.fn(() => {
+    const bodyMatch = this.htmlValue.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+    const body = bodyMatch ? bodyMatch[1] : this.htmlValue;
+    const text = body
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return Promise.resolve(text);
+  });
+}
+
+function buildContext(urlMap: Record<string, string>, sitemapXml = '') {
+  const context = {
+    newPage: jest.fn(() => Promise.resolve(new FakePage(urlMap, sitemapXml))),
+    request: {
+      get: jest.fn((url: string) =>
+        Promise.resolve({
+          ok: () =>
+            url.includes('sitemap') && !!sitemapXml && sitemapXml.length > 0,
+          text: () => Promise.resolve(sitemapXml),
+          status: () => 200,
+        }),
+      ),
+    },
+    close: jest.fn().mockResolvedValue(undefined),
+  } as unknown as BrowserContext & { newPage: jest.Mock; request: unknown };
+
+  return context;
+}
+
+describe('SeoService', () => {
+  let service: SeoService;
+  let manager: ManagerMock;
+
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    manager = new BrowserManagerService() as unknown as ManagerMock;
+    service = new SeoService(manager as unknown as BrowserManagerService);
+  });
+
+  describe('slugOf / dedupeUrls / prioritizeUrls / isSameOrigin', () => {
+    beforeEach(() => {
+      service = new SeoService({} as unknown as BrowserManagerService);
+    });
+
+    it('extracts slugs correctly', () => {
+      expect(service.slugOf('https://buyini.com/')).toBe('/');
+      expect(service.slugOf('https://buyini.com/pricing')).toBe('/pricing');
+      expect(service.slugOf('https://buyini.com/pricing?x=1')).toBe('/pricing');
+      expect(service.slugOf('https://buyini.com/blog/hello-world')).toBe(
+        '/blog/hello-world',
+      );
+    });
+
+    it('dedupes urls ignoring search/hash', () => {
+      const out = service.dedupeUrls([
+        'https://a.com/',
+        'https://a.com/?x=1',
+        'https://a.com/',
+        'https://a.com/#top',
+      ]);
+      expect(out).toHaveLength(1);
+    });
+
+    it('prioritizes the homepage first', () => {
+      const out = service.prioritizeUrls(
+        ['https://a.com/about', 'https://a.com/'],
+        'https://a.com',
+      );
+      expect(out[0]).toBe('https://a.com/');
+      expect(out).toContain('https://a.com/about');
+    });
+
+    it('isSameOrigin compares origins', () => {
+      expect(
+        service.isSameOrigin('https://buyini.com/a', 'https://buyini.com'),
+      ).toBe(true);
+      expect(
+        service.isSameOrigin('https://other.com/a', 'https://buyini.com'),
+      ).toBe(false);
+      expect(service.isSameOrigin('not-a-url', 'https://buyini.com')).toBe(
+        false,
+      );
+    });
+  });
+
+  describe('computeGrade', () => {
+    beforeEach(() => {
+      service = new SeoService({} as unknown as BrowserManagerService);
+    });
+
+    it.each([
+      [95, 'A'],
+      [90, 'A'],
+      [85, 'B'],
+      [80, 'B'],
+      [75, 'C'],
+      [70, 'C'],
+      [55, 'D'],
+      [40, 'E'],
+      [10, 'F'],
+      [0, 'F'],
+    ])('score %i -> grade %s', (score, expected) => {
+      expect(service.computeGrade(score)).toBe(expected);
+    });
+  });
+
+  describe('calculateScore', () => {
+    beforeEach(() => {
+      service = new SeoService({} as unknown as BrowserManagerService);
+    });
+
+    it('perfect on-page checks score 100', () => {
+      const checks = service.buildPageChecks(
+        50,
+        150,
+        'Hello',
+        true,
+        'https://buyini.com/',
+        false,
+        { 'og:title': 't', 'og:description': 'd' },
+        true,
+        ['What is Buyini?'],
+      );
+      const allPass = checks.every(
+        (c) => c.status === 'pass' || c.status === 'info',
+      );
+      expect(allPass).toBe(true);
+      expect(service.calculateScore(checks, [], true, true)).toBe(100);
+    });
+
+    it('deducts for failures and missing matches', () => {
+      const checks = service.buildPageChecks(
+        0,
+        0,
+        null,
+        false,
+        null,
+        true,
+        {},
+        false,
+        [],
+      );
+      expect(
+        checks.filter((c) => c.status === 'fail').length,
+      ).toBeGreaterThanOrEqual(3);
+      const score = service.calculateScore(checks, [], false, false);
+      expect(score).toBeLessThan(100);
+    });
+  });
+
+  describe('extractSchemaType', () => {
+    beforeEach(() => {
+      service = new SeoService({} as unknown as BrowserManagerService);
+    });
+
+    it('pulls the @type value', () => {
+      expect(service.extractSchemaType('{"@type":"Organization"}')).toBe(
+        'Organization',
+      );
+      expect(service.extractSchemaType('No schema here')).toBeNull();
+    });
+  });
+
+  describe('extractFaqQuestions', () => {
+    beforeEach(() => {
+      service = new SeoService({} as unknown as BrowserManagerService);
+    });
+
+    it('extracts FAQPage questions from JSON-LD', () => {
+      const html = `<script type="application/ld+json">${JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        mainEntity: [{ '@type': 'Question', name: 'What is buyini?' }],
+      })}</script>`;
+      expect(service.extractFaqQuestions(html)).toEqual(['What is buyini?']);
+    });
+
+    it('extracts generic Question schemas', () => {
+      const html = `<script type="application/ld+json">${JSON.stringify({
+        '@type': 'Question',
+        name: 'How do I reset?',
+      })}</script>`;
+      expect(service.extractFaqQuestions(html)).toEqual(['How do I reset?']);
+    });
+
+    it('extracts H2 headings mentioning FAQ as a fallback', () => {
+      const html =
+        '<h2>FAQ</h2><h2>Pricing</h2><h2>Frequently asked questions</h2>';
+      const q = service.extractFaqQuestions(html);
+      expect(q).toContain('FAQ');
+      expect(q).toContain('Frequently asked questions');
+      expect(q).not.toContain('Pricing');
+    });
+
+    it('dedupes questions case-insensitively', () => {
+      const html = `<script type="application/ld+json">${JSON.stringify({
+        '@type': 'FAQPage',
+        mainEntity: [
+          { '@type': 'Question', name: 'What is buyini?' },
+          { '@type': 'Question', name: 'WHAT IS BUYINI?' },
+        ],
+      })}</script>`;
+      expect(service.extractFaqQuestions(html)).toEqual(['What is buyini?']);
+    });
+
+    it('ignores malformed JSON-LD', () => {
+      const html =
+        '<script type="application/ld+json">{not valid json</script>';
+      expect(service.extractFaqQuestions(html)).toEqual([]);
+    });
+  });
+
+  describe('findDuplicates', () => {
+    beforeEach(() => {
+      service = new SeoService({} as unknown as BrowserManagerService);
+    });
+
+    const base = {
+      url: 'https://buyini.com/',
+      slug: '/',
+      status: 200,
+      title: '',
+      titleLength: 1,
+      titleMatch: false,
+      description: '',
+      descriptionLength: 1,
+      descriptionMatch: false,
+      h1: null,
+      canonical: null,
+      canonicalMatch: false,
+      metaRobots: null,
+      hasNoindex: false,
+      ogTags: {},
+      hasOpenGraph: false,
+      hasSchema: false,
+      schemaType: null,
+      wordCount: 0,
+      h2Count: 0,
+      faqQuestions: [] as string[],
+      checks: [] as SeoCheck[],
+      issues: [] as SeoIssue[],
+      score: 50,
+    };
+
+    it('flags titles and descriptions shared across pages', () => {
+      const pages = [
+        { ...base, title: 'Same Title', description: 'Same Desc' },
+        { ...base, title: 'Same Title', description: 'Same Desc' },
+        { ...base, title: 'Other', description: 'Other Desc' },
+      ];
+      const result = service.findDuplicates(pages as PageSeo[]);
+      expect(result.duplicateTitles.size).toBe(1);
+      expect(result.duplicateDescriptions.size).toBe(1);
+    });
+
+    it('reports nothing when all unique', () => {
+      const pages = [
+        { ...base, title: 'A', description: 'd1' },
+        { ...base, title: 'B', description: 'd2' },
+      ];
+      const result = service.findDuplicates(pages as PageSeo[]);
+      expect(result.duplicateTitles.size).toBe(0);
+      expect(result.duplicateDescriptions.size).toBe(0);
+    });
+  });
+
+  describe('calculateAggregateScore', () => {
+    beforeEach(() => {
+      service = new SeoService({} as unknown as BrowserManagerService);
+    });
+
+    it('weights the average of page scores', () => {
+      const homepage = { score: 80 } as PageSeo;
+      const pages: PageSeo[] = [
+        { score: 60 } as PageSeo,
+        { score: 80 } as PageSeo,
+      ];
+      const score = service.calculateAggregateScore(
+        pages,
+        [],
+        [],
+        homepage,
+        { detected: true, questionCount: 1, questions: [], source: '' },
+        {
+          hasBacklinks: true,
+          estimatedCount: 10,
+          topBacklinks: [],
+          lastChecked: '',
+        },
+      );
+      expect(score).toBe(Math.round((60 + 80) / 2));
+      expect(score).toBeGreaterThanOrEqual(0);
+      expect(score).toBeLessThanOrEqual(100);
+    });
+
+    it('falls back to homepage score when no pages', () => {
+      const homepage = { score: 72 } as PageSeo;
+      const score = service.calculateAggregateScore(
+        [],
+        [],
+        [],
+        homepage,
+        { detected: true, questionCount: 1, questions: [], source: '' },
+        {
+          hasBacklinks: true,
+          estimatedCount: 10,
+          topBacklinks: [],
+          lastChecked: '',
+        },
+      );
+      expect(score).toBe(72);
+    });
+  });
+
+  describe('analyze (end-to-end with fakes)', () => {
+    it('crawls sitemap pages and aggregates results', async () => {
+      const context = buildContext(
+        {
+          'https://buyini.com/': HOME_HTML,
+          'https://buyini.com/pricing': PRICING_HTML,
+          'https://buyini.com/blog': BLOG_HTML,
+        },
+        SITEMAP,
+      );
+      manager.createIsolatedContext.mockResolvedValue(context);
+
+      // Mock PageDiscoveryService to return controlled results
+      const mockDiscovery = {
+        sitemapUrl: 'https://buyini.com/sitemap-index.xml',
+        sitemapStatus: 'FOUND' as const,
+        robotsFound: false,
+        pages: [
+          { url: 'https://buyini.com/', source: 'SITEMAP' as const, lastmod: null },
+          { url: 'https://buyini.com/pricing', source: 'SITEMAP' as const, lastmod: null },
+          { url: 'https://buyini.com/blog', source: 'SITEMAP' as const, lastmod: null },
+        ],
+        coverage: {
+          pagesDiscovered: 3,
+          pagesCrawled: 3,
+          pagesSkipped: 0,
+          skipReasons: {},
+          limitHit: false,
+          sitemapUrls: 3,
+          crawlUrls: 3,
+          urlsInSitemapNotReachable: 0,
+          urlsFoundByCrawlNotInSitemap: 0,
+          sitemapErrors: 0,
+        },
+      };
+      const mockPageDiscovery = {
+        discover: jest.fn().mockResolvedValue(mockDiscovery),
+      } as any;
+
+      // Create service instance with mocked PageDiscoveryService
+      const serviceWithMock = new SeoService(
+        manager,
+        undefined,
+        undefined,
+        mockPageDiscovery,
+      );
+
+      jest.spyOn(serviceWithMock, 'checkRobotsTxt').mockResolvedValue({
+        fetched: false,
+        allowed: true,
+        content: null,
+        hasSitemap: false,
+        sitemapUrl: null,
+      });
+      jest.spyOn(serviceWithMock, 'checkBacklinks').mockResolvedValue({
+        hasBacklinks: true,
+        estimatedCount: 1234,
+        topBacklinks: [],
+        lastChecked: 'now',
+      });
+
+      const result = await serviceWithMock.analyze('buyini.com', { maxPages: 20 });
+
+      expect(result.hostname).toBe('buyini.com');
+      expect(result.url).toBe('https://buyini.com');
+      expect(result.sitemapUrl).toBe('https://buyini.com/sitemap-index.xml');
+      expect(result.pageCount).toBe(3);
+      expect(result.pages[0].slug).toBe('/');
+      expect(result.pages[0].title).toBe('Buyini - Buy and sell collectibles');
+      expect(result.pages[0].titleMatch).toBe(true);
+      expect(result.ogTags['og:title']).toBe('Buyini');
+      expect(result.hasSchema).toBe(true);
+      expect(result.faq.detected).toBe(true);
+      expect(result.faq.questions).toContain('What is Buyini?');
+      expect(result.faq.questions).toContain('How much does it cost?');
+      expect(result.score).toBeGreaterThanOrEqual(0);
+      expect(result.score).toBeLessThanOrEqual(100);
+      expect(result.grade).toMatch(/^[A-F]$/);
+    });
+
+    it('falls back to link discovery when no sitemap', async () => {
+      const context = buildContext(
+        {
+          'https://buyini.com/': LINKS_HTML,
+          'https://buyini.com/pricing': PRICING_HTML,
+          'https://buyini.com/blog': BLOG_HTML,
+        },
+        '',
+      );
+      manager.createIsolatedContext.mockResolvedValue(context);
+
+      // Mock PageDiscoveryService to return crawl-only results
+      const mockDiscovery = {
+        sitemapUrl: 'https://buyini.com/sitemap-index.xml',
+        sitemapStatus: 'FOUND' as const,
+        robotsFound: false,
+        pages: [
+          { url: 'https://buyini.com/', source: 'CRAWL' as const, lastmod: null },
+          { url: 'https://buyini.com/pricing', source: 'CRAWL' as const, lastmod: null },
+          { url: 'https://buyini.com/blog', source: 'CRAWL' as const, lastmod: null },
+        ],
+        coverage: {
+          pagesDiscovered: 3,
+          pagesCrawled: 3,
+          pagesSkipped: 0,
+          skipReasons: {},
+          limitHit: false,
+          sitemapUrls: 3,
+          crawlUrls: 3,
+          urlsInSitemapNotReachable: 0,
+          urlsFoundByCrawlNotInSitemap: 0,
+          sitemapErrors: 0,
+        },
+      };
+      const mockPageDiscovery = {
+        discover: jest.fn().mockResolvedValue(mockDiscovery),
+      } as any;
+
+      const serviceWithMock = new SeoService(
+        manager,
+        undefined,
+        undefined,
+        mockPageDiscovery,
+      );
+
+      jest.spyOn(serviceWithMock, 'checkRobotsTxt').mockResolvedValue({
+        fetched: false,
+        allowed: true,
+        content: null,
+        hasSitemap: false,
+        sitemapUrl: null,
+      });
+      jest.spyOn(serviceWithMock, 'checkBacklinks').mockResolvedValue({
+        hasBacklinks: false,
+        estimatedCount: 0,
+        topBacklinks: [],
+        lastChecked: 'now',
+      });
+
+      const result = await serviceWithMock.analyze('buyini.com', { maxPages: 20 });
+
+      expect(result.sitemapUrl).toBe('https://buyini.com/sitemap-index.xml');
+      expect(result.pageCount).toBe(3);
+      const slugs = result.pages.map((p) => p.slug);
+      expect(slugs).toContain('/');
+      expect(slugs).toContain('/pricing');
+      expect(slugs).toContain('/blog');
+    });
+  });
+
+  describe('checkRobotsTxt', () => {
+    it('parses sitemap directive and allow/disallow', async () => {
+      const robots = `# Sitemap: https://buyini.com/sitemap.xml
+User-agent: *
+Disallow: /private
+`;
+      const originalFetch = (global as Record<string, unknown>).fetch;
+      (global as Record<string, unknown>).fetch = jest.fn(() =>
+        Promise.resolve({
+          ok: true,
+          text: () => Promise.resolve(robots),
+        }),
+      );
+      try {
+        const result = await service.checkRobotsTxt('buyini.com');
+        expect(result.fetched).toBe(true);
+        expect(result.allowed).toBe(true);
+        expect(result.hasSitemap).toBe(true);
+        expect(result.sitemapUrl).toBe('https://buyini.com/sitemap.xml');
+      } finally {
+        (global as Record<string, unknown>).fetch = originalFetch;
+      }
+    });
+
+    it('marks site as blocked when Disallow: /', async () => {
+      const robots = `User-agent: *
+Disallow: /`;
+      const originalFetch = (global as Record<string, unknown>).fetch;
+      (global as Record<string, unknown>).fetch = jest.fn(() =>
+        Promise.resolve({
+          ok: true,
+          text: () => Promise.resolve(robots),
+        }),
+      );
+      try {
+        const result = await service.checkRobotsTxt('buyini.com');
+        expect(result.allowed).toBe(false);
+      } finally {
+        (global as Record<string, unknown>).fetch = originalFetch;
+      }
+    });
+  });
+});
+
+import type { SeoCheck, SeoIssue, PageSeo } from './seo.types';
