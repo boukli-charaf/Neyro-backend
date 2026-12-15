@@ -2,6 +2,8 @@
 /*.js
 /*.sql
 /dist/
+node_modules/
+coverage/
 
 # Environment files
 .env

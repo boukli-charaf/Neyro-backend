@@ -1,9 +1,20 @@
-# Backend ad-hoc scripts and generated output
-/*.js
-/*.sql
-/dist/
+# Dependencies and generated output
+node_modules
+dist
+.next
+coverage
+logs
+.git
+.github
+.vscode
+.idea
+*.log
 
-# Environment files
+# Local environment and ad-hoc files
 .env
 .env.*
 !.env.example
+/*.js
+/*.sql
+/test/
+/docs/
