@@ -1,0 +1,9 @@
+# Backend ad-hoc scripts and generated output
+/*.js
+/*.sql
+/dist/
+
+# Environment files
+.env
+.env.*
+!.env.example
