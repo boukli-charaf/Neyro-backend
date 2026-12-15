@@ -1,1 +1,0 @@
-SELECT email, id FROM "User";

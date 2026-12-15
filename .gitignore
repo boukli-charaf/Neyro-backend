@@ -1,0 +1,4 @@
+# Backend ad-hoc scripts and generated output
+/*.js
+/*.sql
+/dist/

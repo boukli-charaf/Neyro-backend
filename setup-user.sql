@@ -1,3 +1,0 @@
-CREATE USER "user" WITH PASSWORD 'password';
-GRANT ALL PRIVILEGES ON DATABASE neyro TO "user";
-ALTER DATABASE neyro OWNER TO "user";
