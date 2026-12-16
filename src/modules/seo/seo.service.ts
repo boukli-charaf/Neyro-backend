@@ -464,7 +464,6 @@ export class SeoService {
     hostname: string,
     brand: string,
   ): Promise<PageSeo> {
-    const cleanHost = hostname.replace(/^www\./, '');
     const page = await context.newPage();
     try {
       const response = await page.goto(pageUrl, {
@@ -490,7 +489,8 @@ export class SeoService {
 
       const html = await page.content();
       const title = (await page.title()) || '';
-      const extracted = await this.extractPageMetadata(page, html);
+      const finalUrl = page.url();
+      const extracted = await this.extractPageMetadata(page, html, finalUrl);
       const internalLinks = await this.extractInternalLinks(page, pageUrl);
 
       const titleLength = title.length;
@@ -503,9 +503,11 @@ export class SeoService {
         extracted.description &&
         extracted.description.toLowerCase().includes(brand.toLowerCase()),
       );
+      // A canonical only passes when it actually points back at THIS page —
+      // a hostname substring match can't tell self-referencing from
+      // cross-domain or relative canonicals.
       const canonicalMatch = extracted.canonical
-        ? extracted.canonical.includes(hostname) ||
-          extracted.canonical.includes(cleanHost)
+        ? this.isSelfCanonical(extracted.canonical, finalUrl)
         : false;
       const hasNoindex = extracted.metaRobots
         ? extracted.metaRobots.toLowerCase().includes('noindex')
@@ -577,18 +579,15 @@ export class SeoService {
   private async extractPageMetadata(
     page: Page,
     html: string,
+    pageUrl: string,
   ): Promise<ExtractedPage> {
-    const description = await this.getMetaContent(
-      page,
-      'meta[name="description"]',
-    );
+    // Meta tags are parsed from the raw HTML rather than CSS selectors:
+    // attribute order varies (content before name), casing differs
+    // (name="Description"), and whitespace breaks exact-match selectors.
+    const description = this.metaContentByName(html, 'description') ?? '';
     const h1 = await this.getFirstText(page, 'h1');
-    const canonical = await this.getFirstAttribute(
-      page,
-      'link[rel="canonical"]',
-      'href',
-    );
-    const metaRobots = await this.getMetaContent(page, 'meta[name="robots"]');
+    const canonical = this.canonicalHref(html, pageUrl);
+    const metaRobots = this.metaContentByName(html, 'robots');
     const ogTags = await this.extractOpenGraph(page);
     const hasSchema = html.includes('application/ld+json');
     const schemaType = hasSchema ? this.extractSchemaType(html) : null;
@@ -762,20 +761,6 @@ export class SeoService {
       return await page.$eval(
         selector,
         (el) => (el as HTMLElement).textContent ?? null,
-      );
-    } catch {
-      return null;
-    }
-  }
-
-  private async getFirstAttribute(
-    page: Page,
-    selector: string,
-    attr: string,
-  ): Promise<string | null> {
-    try {
-      return await page.$eval(selector, (el) =>
-        (el as HTMLElement).getAttribute(attr),
       );
     } catch {
       return null;
@@ -1009,7 +994,11 @@ export class SeoService {
         id: 'canonical',
         label: 'Canonical URL',
         status: canonicalMatch ? 'pass' : canonical ? 'warning' : 'fail',
-        value: canonicalMatch ? 'Self-referencing' : 'Missing',
+        value: canonicalMatch
+          ? 'Self-referencing'
+          : canonical
+            ? 'Points elsewhere'
+            : 'Missing',
         recommendation: canonical
           ? 'Fix canonical to point to this page'
           : 'Add a canonical tag',
@@ -1381,13 +1370,61 @@ export class SeoService {
     return Math.max(0, Math.min(100, score));
   }
 
-  private async getMetaContent(page: Page, selector: string): Promise<string> {
+  /** Reads an attribute value from a single HTML tag, tolerating any
+   *  attribute order, quoting style, and casing. */
+  private attrValue(tag: string, attr: string): string | null {
+    const m = tag.match(
+      new RegExp(
+        `[\\s"']${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`,
+        'i',
+      ),
+    );
+    return m ? (m[1] ?? m[2] ?? m[3] ?? '') : null;
+  }
+
+  /** Finds <meta name="..."> content in raw HTML. Exact CSS attribute
+   *  selectors miss tags when `content` precedes `name`, the name has
+   *  different casing, or whitespace differs. */
+  private metaContentByName(html: string, name: string): string | null {
+    for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+      const n = this.attrValue(tag, 'name');
+      if (n?.trim().toLowerCase() === name.toLowerCase()) {
+        const c = this.attrValue(tag, 'content');
+        return c === null ? '' : c.trim();
+      }
+    }
+    return null;
+  }
+
+  /** Finds <link rel="canonical"> and resolves it against the page URL so
+   *  relative canonicals (href="/page") become absolute. */
+  private canonicalHref(html: string, pageUrl: string): string | null {
+    for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+      const rel = this.attrValue(tag, 'rel');
+      if (!rel || !rel.toLowerCase().split(/\s+/).includes('canonical')) {
+        continue;
+      }
+      const href = this.attrValue(tag, 'href');
+      if (!href) continue;
+      try {
+        return new URL(href, pageUrl).toString();
+      } catch {
+        return href;
+      }
+    }
+    return null;
+  }
+
+  /** True when the canonical URL points back at the same page (origin +
+   *  path), ignoring case, trailing slashes, hash, and query string. */
+  private isSelfCanonical(canonical: string, pageUrl: string): boolean {
     try {
-      const meta = await page.$(selector);
-      if (!meta) return '';
-      return (await meta.getAttribute('content')) || '';
+      const norm = (u: URL) =>
+        `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '') || '/'}`
+          .toLowerCase();
+      return norm(new URL(canonical)) === norm(new URL(pageUrl));
     } catch {
-      return '';
+      return false;
     }
   }
 

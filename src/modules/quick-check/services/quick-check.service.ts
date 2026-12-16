@@ -231,10 +231,10 @@ export class QuickCheckService {
   /** Cheap policy probe for anonymous checks — no persistence. */
   private async quickPolicies(origin: string): Promise<{ privacy: boolean; terms: boolean; cookie: boolean }> {
     const out = { privacy: false, terms: false, cookie: false };
-    const TYPES: Array<{ key: keyof typeof out; paths: string[]; linkRe: RegExp }> = [
-      { key: 'privacy', paths: ['/privacy', '/privacy-policy', '/politique-de-confidentialite', '/confidentialite'], linkRe: /privacy|confidentialit|privacidad/i },
-      { key: 'terms', paths: ['/terms', '/terms-of-service', '/conditions', '/cgu', '/cgv'], linkRe: /terms|conditions|\bcgu\b|\bcgv\b/i },
-      { key: 'cookie', paths: ['/cookie', '/cookie-policy', '/cookies', '/politique-cookies'], linkRe: /cookie/i },
+    const TYPES: Array<{ key: keyof typeof out; paths: string[]; linkRe: RegExp; verifyRe: RegExp }> = [
+      { key: 'privacy', paths: ['/privacy', '/privacy-policy', '/politique-de-confidentialite', '/confidentialite'], linkRe: /privacy|confidentialit|privacidad/i, verifyRe: /privacy|confidential|donn.es personnelles|privacidad/i },
+      { key: 'terms', paths: ['/terms', '/terms-of-service', '/conditions', '/cgu', '/cgv'], linkRe: /terms|conditions|\bcgu\b|\bcgv\b/i, verifyRe: /terms|conditions|\bcgu\b|\bcgv\b|t.rminos|condiciones/i },
+      { key: 'cookie', paths: ['/cookie', '/cookie-policy', '/cookies', '/politique-cookies'], linkRe: /cookie/i, verifyRe: /cookie|cookies|ملفات تعريف/i },
     ];
 
     let html = '';
@@ -253,7 +253,7 @@ export class QuickCheckService {
       .filter((h) => h.startsWith('/') || h.startsWith(origin));
 
     await Promise.all(
-      TYPES.map(async ({ key, paths, linkRe }) => {
+      TYPES.map(async ({ key, paths, linkRe, verifyRe }) => {
         const linked = links.find((l) => linkRe.test(l));
         const candidates = [
           ...(linked ? [linked.startsWith('http') ? linked : `${origin}${linked}`] : []),
@@ -267,10 +267,14 @@ export class QuickCheckService {
             });
             if (res.ok) {
               const text = await res.text();
-              if (text.length > 300) {
-                out[key] = true;
-                return;
-              }
+              // SPA catch-alls return the homepage shell (or any long page)
+              // for unknown paths — the page's own title/headings must name
+              // the policy, otherwise a footer "Cookies" link counts as a
+              // cookie policy that doesn't exist.
+              if (text.length <= 300 || text === html) continue;
+              if (!verifyRe.test(this.policyIdentity(text))) continue;
+              out[key] = true;
+              return;
             }
           } catch {
             // try next candidate
@@ -279,6 +283,17 @@ export class QuickCheckService {
       }),
     );
     return out;
+  }
+
+  /** Title + heading text of a page — what identifies it as a policy page. */
+  private policyIdentity(html: string): string {
+    const parts: string[] = [];
+    const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    if (title) parts.push(title[1]);
+    for (const m of html.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi)) {
+      parts.push(m[1].replace(/<[^>]+>/g, ' '));
+    }
+    return parts.join(' ');
   }
 
   async summary(scanId: string, userKey: string): Promise<QuickCheckSummary> {

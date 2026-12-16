@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Param, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Param, Query, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { SeoService } from './seo.service';
 import { SeoAnalysisResult } from './seo.types';
@@ -37,8 +37,23 @@ export class SeoController {
   /** Kick off a background sitemap-first scan. Returns immediately. */
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post(':hostname/run')
-  async run(@Param('hostname') hostname: string) {
-    return this.job.start(hostname);
+  async run(
+    @Param('hostname') hostname: string,
+    @Body() body?: { maxPages?: number | 'all' | string },
+  ) {
+    const raw = body?.maxPages;
+    let maxPages: number | undefined;
+    if (raw === 'all') {
+      // Effectively unlimited but still bounded so a pathological sitemap
+      // can't keep a browser context busy forever.
+      maxPages = 10000;
+    } else {
+      const n = typeof raw === 'string' ? parseInt(raw, 10) : raw;
+      if (typeof n === 'number' && Number.isFinite(n)) {
+        maxPages = Math.min(Math.max(Math.floor(n), 1), 10000);
+      }
+    }
+    return this.job.start(hostname, maxPages);
   }
 
   /** Poll background scan progress. */

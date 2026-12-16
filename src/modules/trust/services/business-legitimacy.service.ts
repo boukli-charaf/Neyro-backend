@@ -230,6 +230,7 @@ export class BusinessLegitimacyService {
   ): Promise<TrustSignal[]> {
     const signals: TrustSignal[] = [];
     const foundPolicies = new Map<string, { url: string; html: string; text: string; types: string[] }>();
+    const homeTextLower = homeText.toLowerCase();
 
     // Collect all candidate URLs from links and known paths
     const candidates = new Set<string>();
@@ -266,7 +267,9 @@ export class BusinessLegitimacyService {
             }
           }
 
-          if (matchedTypes.length > 0) {
+          // SPA catch-alls serve the homepage for every unknown path — a
+          // candidate whose text is the homepage is not a real policy page.
+          if (matchedTypes.length > 0 && !this.isSameContent(text, homeTextLower)) {
             foundPolicies.set(url, { url, html: page.html, text, types: matchedTypes });
           }
         }),
@@ -304,10 +307,19 @@ export class BusinessLegitimacyService {
       }
 
       if (bestMatch) {
+        // A page only counts as a policy page if it actually looks like one:
+        // the homepage must target the policy in its <title>/headings (footer
+        // link labels like "Cookies" must not qualify), and other pages need a
+        // policy-ish URL or a matching <title> — a blog post mentioning
+        // "cookies" is not a cookie policy.
+        const qualifies =
+          bestMatch.url === origin
+            ? this.pageTargetsPolicy(bestMatch.html, type)
+            : this.looksLikePolicyPage(bestMatch.url, bestMatch.html, type);
         const notSoft404 = !this.looksSoft404(bestMatch.html, bestMatch.text);
         const hasContent = bestMatch.text.length > MIN_PAGE_LENGTH;
-        
-        if (notSoft404 && hasContent) {
+
+        if (qualifies && notSoft404 && hasContent) {
           signals.push({ 
             type: type as TrustSignalType, 
             status: 'FOUND', 
@@ -322,10 +334,12 @@ export class BusinessLegitimacyService {
         }
       }
 
-      // Fallback: check if cookie policy is covered inside privacy policy
+      // Fallback: a cookie policy genuinely covered inside the privacy policy
+      // needs a dedicated cookies section — a passing mention of "cookies"
+      // (which nearly every privacy policy has) is not a cookie policy.
       if (type === 'COOKIE_POLICY') {
         const privacy = Array.from(foundPolicies.values()).find(p => p.types.includes('PRIVACY_POLICY'));
-        if (privacy && /cookie/i.test(privacy.text)) {
+        if (privacy && this.privacyCoversCookies(privacy.html, privacy.text)) {
           signals.push({
             type: 'COOKIE_POLICY',
             status: 'FOUND',
@@ -340,6 +354,76 @@ export class BusinessLegitimacyService {
     }
 
     return signals;
+  }
+
+  /** <title> content of a page, used to verify a page is really about a policy. */
+  private extractTitle(html: string): string {
+    const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    return m ? m[1].replace(/\s+/g, ' ').trim() : '';
+  }
+
+  /**
+   * True when the page's own identity (title or top-level headings) names the
+   * policy — used for the homepage, where body text alone is unreliable
+   * because footers and banners mention every policy keyword.
+   */
+  private pageTargetsPolicy(html: string, type: string): boolean {
+    const keywords = POLICY_KEYWORDS[type] ?? [];
+    const title = this.extractTitle(html);
+    if (title && keywords.some((k) => k.test(title))) return true;
+    const headings = html.match(/<h[12][^>]*>[\s\S]*?<\/h[12]>/gi) ?? [];
+    return headings.some((h) => {
+      const text = h.replace(/<[^>]+>/g, ' ');
+      return keywords.some((k) => k.test(text));
+    });
+  }
+
+  /**
+   * True when a non-homepage candidate plausibly IS the policy page: its URL
+   * path looks legal/policy-ish, or its <title> names the policy.
+   */
+  private looksLikePolicyPage(url: string, html: string, type: string): boolean {
+    try {
+      const path = new URL(url).pathname.toLowerCase();
+      // The path must name THIS policy type — a generic legal-looking path
+      // must not qualify a page for every policy type at once.
+      const keywords = POLICY_KEYWORDS[type] ?? [];
+      if (keywords.some((k) => k.test(path))) return true;
+      if (
+        (POLICY_PATHS[type] ?? []).some(
+          (p) => path === p || path.startsWith(`${p}/`),
+        )
+      ) {
+        return true;
+      }
+    } catch {
+      // fall through to title check
+    }
+    return this.pageTargetsPolicy(html, type);
+  }
+
+  /**
+   * True when two page texts are effectively the same document — used to
+   * detect SPA/server catch-alls that return the homepage for any path.
+   */
+  private isSameContent(textA: string, textB: string): boolean {
+    const wordsA = new Set(textA.split(/\s+/).filter((w) => w.length > 2));
+    const wordsB = new Set(textB.split(/\s+/).filter((w) => w.length > 2));
+    if (wordsA.size === 0 || wordsB.size === 0) return false;
+    let overlap = 0;
+    for (const w of wordsA) if (wordsB.has(w)) overlap++;
+    return overlap / Math.min(wordsA.size, wordsB.size) > 0.85;
+  }
+
+  /**
+   * True when a privacy policy has a real cookies section — a dedicated
+   * heading or explicit cookie-policy wording — rather than a casual mention.
+   */
+  private privacyCoversCookies(html: string, text: string): boolean {
+    if (/<h[1-6][^>]*>[\s\S]*?cookie[\s\S]*?<\/h[1-6]>/i.test(html)) return true;
+    return /cookie (policy|notice|statement|settings|preferences)/i.test(text) ||
+      /politique de cookies|pol.tica de cookies|سياسة ملفات تعريف/i.test(text) ||
+      /use[s]?\s+(of\s+)?cookies/i.test(text);
   }
 
   private checkPhone(
@@ -359,10 +443,14 @@ export class BusinessLegitimacyService {
 
     for (const raw of candidates) {
       if (this.isPlaceholderPhone(raw)) continue;
+      // Normalize international "00" prefix to "+" and try the site's likely
+      // regions — Algerian numbers (05…, +213…) fail as US/GB otherwise.
+      const normalized = raw.trim().replace(/^00(?=\d)/, '+');
       const parsed =
-        parsePhoneNumberFromString(raw) ??
-        parsePhoneNumberFromString(raw, 'US') ??
-        parsePhoneNumberFromString(raw, 'GB');
+        parsePhoneNumberFromString(normalized) ??
+        parsePhoneNumberFromString(normalized, 'DZ') ??
+        parsePhoneNumberFromString(normalized, 'US') ??
+        parsePhoneNumberFromString(normalized, 'GB');
       if (parsed?.isValid()) {
         return {
           type: 'PHONE',
