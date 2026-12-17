@@ -1,4 +1,4 @@
-# fly.toml app configuration file generated for neyro-backend on 2026-12-15T13:29:31Z
+# fly.toml app configuration file generated for neyro-backend on 2026-12-17T08:16:36Z
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 #
@@ -7,17 +7,16 @@ app = 'neyro-backend'
 primary_region = 'fra'
 
 [build]
-
 [deploy]
   release_command = 'npx prisma migrate deploy'
 
 [env]
   NODE_ENV = 'production'
   PORT = '8080'
-  SCAN_TIMEOUT_MS = '90000'
   SCAN_MAX_ATTEMPTS = '2'
-  SEO_MAX_PAGES = '200'
+  SCAN_TIMEOUT_MS = '90000'
   SEO_CONCURRENCY = '5'
+  SEO_MAX_PAGES = '200'
 
 [http_service]
   internal_port = 8080
